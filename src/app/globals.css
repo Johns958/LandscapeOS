@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f1f5f9;
+  --foreground: #0f172a;
+}
+
+@media print {
+  aside, header, .no-print { display: none !important; }
+  body, main { background: white !important; }
+  .lg\:pl-64 { padding-left: 0 !important; }
+  .invoice-document { border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+}
+
+* { box-sizing: border-box; }
+html { background: var(--background); }
+body { margin: 0; background: var(--background); color: var(--foreground); }
+button, input, select, textarea { font: inherit; }
+body { font-family: Arial, Helvetica, sans-serif; }
