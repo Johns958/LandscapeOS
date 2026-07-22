@@ -1,15 +1,265 @@
 @import "tailwindcss";
+@source not "../../supabase";
 
 :root {
   --background: #f1f5f9;
   --foreground: #0f172a;
+  --proposal-green: #1f4d34;
+  --proposal-dark: #173828;
+  --proposal-orange: #c96d22;
+  --proposal-green-soft: #eaf3ee;
+  --proposal-orange-soft: #fdf2e7;
+}
+
+.estimate-print-header {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) 265px;
+  align-items: center;
+  column-gap: 22px;
+  width: 100%;
+  padding: 12px 0 14px;
+  border-bottom: 2px solid #174f39;
+}
+
+.estimate-print-logo,
+.estimate-print-company,
+.estimate-print-info {
+  min-width: 0;
+}
+
+.estimate-print-logo {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.estimate-print-info {
+  align-self: stretch;
+  width: 100%;
+  border: 1px solid #cbd5d1;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.estimate-print-info-title {
+  padding: 6px 10px;
+  background: #174f39;
+  color: white;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.estimate-print-info-row {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 9px;
+  font-size: 9px;
+  line-height: 1.15;
+  border-top: 1px solid #e1e7e4;
+}
+
+.estimate-print-info-row strong,
+.estimate-print-info-row span:last-child {
+  text-align: right;
+}
+
+.estimate-print-company-name {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.08;
+  font-weight: 750;
+  color: #174f39;
+}
+
+.estimate-print-tagline {
+  margin-top: 2px;
+  font-size: 7.7px;
+  line-height: 1.25;
+  font-style: italic;
+}
+
+.estimate-print-contact-list {
+  margin-top: 5px;
+  display: grid;
+  gap: 1.5px;
+  font-size: 7.3px;
+  line-height: 1.2;
+}
+
+.estimate-print-logo img {
+  display: block;
+  width: 168px;
+  height: auto;
+  object-fit: contain;
+}
+
+.proposal-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 26px;
+  border: 0;
+  border-radius: 10px;
+  background: #174f39;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(23, 79, 57, 0.24);
+  transition: transform 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.proposal-action-button:hover {
+  transform: translateY(-1px);
+  background: #123f2e;
+  box-shadow: 0 6px 14px rgba(23, 79, 57, 0.3);
+}
+
+.proposal-action-button:focus-visible {
+  outline: 2px solid #174f39;
+  outline-offset: 2px;
+}
+
+button,
+a[class*="rounded-"][class*="px-"] {
+  font: inherit;
+  line-height: inherit;
+  border-radius: 12px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 4px 10px rgba(15, 23, 42, 0.08);
+  transition: transform 150ms ease, box-shadow 150ms ease, filter 150ms ease;
+}
+
+button:hover,
+a[class*="rounded-"][class*="px-"]:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.1), 0 8px 16px rgba(15, 23, 42, 0.12);
+}
+
+a[class*="rounded-"][class*="px-"] {
+  text-decoration: none;
+}
+
+button[class*="bg-emerald"],
+button[class*="border-emerald"][class*="text-white"],
+a[class*="bg-emerald"],
+a[class*="border-emerald"][class*="text-white"] {
+  background: linear-gradient(135deg, #0a7a4b 0%, #065f46 100%) !important;
+  border-color: #065f46 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.18), 0 8px 18px rgba(5, 150, 105, 0.28);
+}
+
+button[class*="bg-slate"],
+button[class*="bg-white"][class*="border-slate"],
+a[class*="bg-slate"],
+a[class*="bg-white"][class*="border-slate"] {
+  background: linear-gradient(135deg, #0b8a56 0%, #0a7a4b 52%, #065f46 100%) !important;
+  border-color: #065f46 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.18), 0 8px 18px rgba(5, 150, 105, 0.28);
+}
+
+button[class*="bg-emerald"]:hover,
+button[class*="border-emerald"][class*="text-white"]:hover,
+a[class*="bg-emerald"]:hover,
+a[class*="border-emerald"][class*="text-white"]:hover,
+button[class*="bg-slate"]:hover,
+button[class*="bg-white"][class*="border-slate"]:hover,
+a[class*="bg-slate"]:hover,
+a[class*="bg-white"][class*="border-slate"]:hover {
+  filter: brightness(0.95);
+}
+
+@media (max-width: 860px) {
+  .estimate-print-header {
+    grid-template-columns: 1fr;
+  }
+}
+
+@page {
+  size: Letter;
+  margin: 0.35in 0.45in;
 }
 
 @media print {
-  aside, header, .no-print { display: none !important; }
-  body, main { background: white !important; }
+  aside, header:not(.proposal-print-header), .no-print { display: none !important; }
+  button,
+  [role="button"],
+  input,
+  select,
+  textarea,
+  nav,
+  .proposal-action-button {
+    display: none !important;
+  }
+  html, body, main { background: white !important; }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    color: #000 !important;
+  }
+  main { margin: 0 !important; padding: 0 !important; }
   .lg\:pl-64 { padding-left: 0 !important; }
   .invoice-document { border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+  .print-page {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    overflow: visible !important;
+  }
+  .print-avoid-break { break-inside: avoid; page-break-inside: avoid; }
+  .print-table thead { display: table-header-group; }
+  .print-table tfoot { display: table-footer-group; }
+  .print-table tr { break-inside: avoid; page-break-inside: avoid; }
+  .print-table td,
+  .print-table th {
+    color: #000 !important;
+  }
+  .print-items-section,
+  .print-table,
+  .proposal-print-header {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .print-summary-row {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .estimate-print-header {
+    display: grid !important;
+    grid-template-columns: 1.56in minmax(0, 1fr) 2.55in !important;
+    align-items: center !important;
+    column-gap: 0.18in !important;
+    width: 100% !important;
+    padding: 0 0 0.12in !important;
+    break-inside: avoid !important;
+  }
+
+  .estimate-print-logo,
+  .estimate-print-company,
+  .estimate-print-info {
+    display: block !important;
+    min-width: 0 !important;
+  }
+
+  .estimate-print-logo img {
+    width: 1.56in !important;
+    max-width: 100% !important;
+    height: auto !important;
+  }
+
+  .estimate-print-info {
+    width: 100% !important;
+    align-self: center !important;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -17,3 +267,7 @@ html { background: var(--background); }
 body { margin: 0; background: var(--background); color: var(--foreground); }
 button, input, select, textarea { font: inherit; }
 body { font-family: Arial, Helvetica, sans-serif; }
+
+button[aria-label="Open Next.js Dev Tools"] {
+  display: none !important;
+}

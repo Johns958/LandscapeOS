@@ -12,6 +12,7 @@ type Job = {
   status: string | null; scheduled_start: string | null; scheduled_end: string | null;
   crew: string | null; priority: string | null;
 };
+type Crew = { id: string; crew_name: string | null; active: boolean | null };
 type Customer = { id: string; first_name: string | null; last_name: string | null; company_name: string | null };
 type Property = { id: string; property_name: string | null };
 type ScheduleForm = { scheduled_start: string; scheduled_end: string; crew: string; priority: string; status: string };
@@ -46,16 +47,17 @@ function friendlyError(message: string, action: string) {
   return `Could not ${action}. ${message}`;
 }
 
-function ScheduleCard({ job, compact = false, customerLabel, propertyLabel, onEdit }: { job: Job; compact?: boolean; customerLabel: string; propertyLabel: string; onEdit: (job: Job) => void }) {
+function ScheduleCard({ job, compact = false, customerLabel, propertyLabel, crewLabel, onEdit }: { job: Job; compact?: boolean; customerLabel: string; propertyLabel: string; crewLabel: string; onEdit: (job: Job) => void }) {
   const status = job.status || "Scheduled";
   return <article className={`rounded-lg border p-3 shadow-sm ${statusStyles[status] ?? statusStyles.Scheduled}`}>
     <div className="flex items-start justify-between gap-2"><Link href={`/jobs/${job.id}`} className="font-semibold hover:underline">{job.job_name || "Unnamed job"}</Link><button type="button" onClick={() => onEdit(job)} className="shrink-0 text-xs font-semibold underline">Edit</button></div>
-    {!compact ? <div className="mt-2 space-y-1 text-xs"><p>{customerLabel}</p><p>{propertyLabel}</p><p><span className="font-semibold">Crew:</span> {job.crew || "Unassigned"}</p><p><span className="font-semibold">Status:</span> {status}</p><p><span className="font-semibold">Dates:</span> {job.scheduled_start}{job.scheduled_end && job.scheduled_end !== job.scheduled_start ? ` – ${job.scheduled_end}` : ""}</p></div> : <p className="mt-1 truncate text-xs">{job.crew || "Unassigned"} · {status}</p>}
+    {!compact ? <div className="mt-2 space-y-1 text-xs"><p>{customerLabel}</p><p>{propertyLabel}</p><p><span className="font-semibold">Crew:</span> {crewLabel || "Unassigned"}</p><p><span className="font-semibold">Status:</span> {status}</p><p><span className="font-semibold">Dates:</span> {job.scheduled_start}{job.scheduled_end && job.scheduled_end !== job.scheduled_start ? ` – ${job.scheduled_end}` : ""}</p></div> : <p className="mt-1 truncate text-xs">{crewLabel || "Unassigned"} · {status}</p>}
   </article>;
 }
 
 export default function SchedulePage() {
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [crews, setCrews] = useState<Crew[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [view, setView] = useState<ViewMode>("week");
@@ -75,14 +77,16 @@ export default function SchedulePage() {
     let active = true;
     Promise.all([
       supabase.from("jobs").select("id,customer_id,property_id,job_name,status,scheduled_start,scheduled_end,crew,priority").order("scheduled_start"),
+      supabase.from("crews").select("id,crew_name,active").order("crew_name"),
       supabase.from("customers").select("id,first_name,last_name,company_name").order("company_name"),
       supabase.from("properties").select("id,property_name"),
-    ]).then(([jobResult, customerResult, propertyResult]) => {
+    ]).then(([jobResult, crewResult, customerResult, propertyResult]) => {
       if (!active) return;
-      const queryError = jobResult.error ?? customerResult.error ?? propertyResult.error;
+      const queryError = jobResult.error ?? crewResult.error ?? customerResult.error ?? propertyResult.error;
       if (queryError) setMessage(friendlyError(queryError.message, "load the schedule"));
       else {
         setJobs(jobResult.data ?? []);
+        setCrews((crewResult.data ?? []) as Crew[]);
         setCustomers(customerResult.data ?? []);
         setProperties(propertyResult.data ?? []);
       }
@@ -99,15 +103,19 @@ export default function SchedulePage() {
   };
   const propertyName = (propertyId: string | null) => propertyId ? propertyMap.get(propertyId)?.property_name || "Unnamed property" : "No property";
 
-  const crews = useMemo(() => Array.from(new Set(jobs.map((job) => job.crew?.trim()).filter((crew): crew is string => Boolean(crew)))).sort(), [jobs]);
+  const crewOptions = useMemo(() => Array.from(new Set([
+    ...(crews.filter((crew) => crew.active !== false).map((crew) => crew.crew_name?.trim()).filter((name): name is string => Boolean(name))),
+    ...jobs.map((job) => job.crew?.trim()).filter((crew): crew is string => Boolean(crew)),
+  ])).sort(), [crews, jobs]);
   const filteredJobs = useMemo(() => jobs.filter((job) => {
     const query = search.trim().toLowerCase();
     const customer = job.customer_id ? customerMap.get(job.customer_id) : null;
     const customerLabel = customer?.company_name || [customer?.first_name, customer?.last_name].filter(Boolean).join(" ") || "No customer";
     const propertyLabel = job.property_id ? propertyMap.get(job.property_id)?.property_name || "Unnamed property" : "No property";
-    const matchesSearch = !query || [job.job_name, customerLabel, propertyLabel, job.crew].some((value) => value?.toLowerCase().includes(query));
+    const crewLabel = job.crew?.trim() || "";
+    const matchesSearch = !query || [job.job_name, customerLabel, propertyLabel, crewLabel].some((value) => value?.toLowerCase().includes(query));
     return matchesSearch
-      && (crewFilter === "All" || job.crew === crewFilter)
+      && (crewFilter === "All" || crewLabel.toLowerCase() === crewFilter.toLowerCase())
       && (statusFilter === "All" || (job.status || "Scheduled") === statusFilter)
       && (customerFilter === "All" || job.customer_id === customerFilter);
   }), [jobs, search, crewFilter, statusFilter, customerFilter, customerMap, propertyMap]);
@@ -146,6 +154,14 @@ export default function SchedulePage() {
     const update = { scheduled_start: scheduleForm.scheduled_start, scheduled_end: scheduleForm.scheduled_end || scheduleForm.scheduled_start, crew: scheduleForm.crew.trim() || null, priority: scheduleForm.priority, status: scheduleForm.status };
     const { data, error } = await supabase.from("jobs").update(update).eq("id", editingJob.id).select("scheduled_start,scheduled_end,crew,priority,status").single();
     if (error) { setMessage(friendlyError(error.message, "update this schedule item")); setSaving(false); return; }
+    const selectedCrew = crews.find((crew) => crew.crew_name?.trim().toLowerCase() === scheduleForm.crew.trim().toLowerCase());
+    if (scheduleForm.crew.trim()) {
+      if (selectedCrew?.id) {
+        await supabase.from("job_crew_assignments").upsert({ job_id: editingJob.id, crew_id: selectedCrew.id }, { onConflict: "job_id" });
+      }
+    } else {
+      await supabase.from("job_crew_assignments").delete().eq("job_id", editingJob.id);
+    }
     setJobs((current) => current.map((job) => job.id === editingJob.id ? { ...job, ...data } : job));
     setEditingJob(null);
     setSuccessMessage(`${editingJob.job_name || "Job"} was rescheduled successfully.`);
@@ -166,7 +182,7 @@ export default function SchedulePage() {
     <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:p-5">
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
         <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search jobs, customers, properties" aria-label="Search schedule" className="rounded-lg border border-slate-300 px-3 py-2.5 xl:col-span-2" />
-        <select value={crewFilter} onChange={(event) => setCrewFilter(event.target.value)} aria-label="Filter by crew" className="rounded-lg border border-slate-300 bg-white px-3 py-2.5"><option>All</option>{crews.map((crew) => <option key={crew}>{crew}</option>)}</select>
+        <select value={crewFilter} onChange={(event) => setCrewFilter(event.target.value)} aria-label="Filter by crew" className="rounded-lg border border-slate-300 bg-white px-3 py-2.5"><option>All</option>{crewOptions.map((crew) => <option key={crew}>{crew}</option>)}</select>
         <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by status" className="rounded-lg border border-slate-300 bg-white px-3 py-2.5"><option>All</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select>
         <select value={customerFilter} onChange={(event) => setCustomerFilter(event.target.value)} aria-label="Filter by customer" className="rounded-lg border border-slate-300 bg-white px-3 py-2.5"><option value="All">All customers</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customerName(customer.id)}</option>)}</select>
       </div>
@@ -177,8 +193,8 @@ export default function SchedulePage() {
     </section>
 
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-2xl font-bold">{viewTitle}</h2><p className="text-sm text-slate-500">{filteredJobs.filter((job) => job.scheduled_start).length} scheduled · {filteredJobs.filter((job) => !job.scheduled_start).length} unscheduled</p></div>
-    {loading ? <DataState message="Loading schedule..." /> : view === "month" ? <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="grid min-w-[980px] grid-cols-7">{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => <div key={day} className="border-b border-r border-slate-200 bg-slate-100 p-3 text-center text-sm font-semibold">{day}</div>)}{days.map((day) => { const dayJobs = filteredJobs.filter((job) => jobOccursOn(job, day)); const inMonth = day.getMonth() === anchor.getMonth(); return <div key={dateKey(day)} className={`min-h-36 border-b border-r border-slate-200 p-2 ${inMonth ? "bg-white" : "bg-slate-50 text-slate-400"}`}><p className={`mb-2 text-sm font-semibold ${dateKey(day) === dateKey(new Date()) ? "text-emerald-700" : ""}`}>{day.getDate()}</p><div className="space-y-2">{dayJobs.slice(0, 3).map((job) => <ScheduleCard key={job.id} job={job} compact customerLabel={customerName(job.customer_id)} propertyLabel={propertyName(job.property_id)} onEdit={openEditor} />)}{dayJobs.length > 3 ? <p className="text-xs font-semibold text-slate-500">+{dayJobs.length - 3} more</p> : null}</div></div>; })}</div></div> : <div className={`grid gap-4 ${view === "week" ? "lg:grid-cols-7" : "grid-cols-1"}`}>{days.map((day) => { const dayJobs = filteredJobs.filter((job) => jobOccursOn(job, day)); return <section key={dateKey(day)} className="min-h-44 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="border-b border-slate-200 pb-3"><p className="text-sm font-semibold text-slate-500">{day.toLocaleDateString(undefined, { weekday: "long" })}</p><p className="text-lg font-bold">{day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p></div><div className="mt-3 space-y-3">{dayJobs.length ? dayJobs.map((job) => <ScheduleCard key={job.id} job={job} customerLabel={customerName(job.customer_id)} propertyLabel={propertyName(job.property_id)} onEdit={openEditor} />) : <p className="py-6 text-center text-sm text-slate-400">No scheduled jobs</p>}</div></section>; })}</div>}
+    {loading ? <DataState message="Loading schedule..." /> : view === "month" ? <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="grid min-w-[980px] grid-cols-7">{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => <div key={day} className="border-b border-r border-slate-200 bg-slate-100 p-3 text-center text-sm font-semibold">{day}</div>)}{days.map((day) => { const dayJobs = filteredJobs.filter((job) => jobOccursOn(job, day)); const inMonth = day.getMonth() === anchor.getMonth(); return <div key={dateKey(day)} className={`min-h-36 border-b border-r border-slate-200 p-2 ${inMonth ? "bg-white" : "bg-slate-50 text-slate-400"}`}><p className={`mb-2 text-sm font-semibold ${dateKey(day) === dateKey(new Date()) ? "text-emerald-700" : ""}`}>{day.getDate()}</p><div className="space-y-2">{dayJobs.slice(0, 3).map((job) => <ScheduleCard key={job.id} job={job} compact customerLabel={customerName(job.customer_id)} propertyLabel={propertyName(job.property_id)} crewLabel={crews.find((crew) => crew.crew_name?.trim() === job.crew?.trim())?.crew_name || job.crew || "Unassigned"} onEdit={openEditor} />)}{dayJobs.length > 3 ? <p className="text-xs font-semibold text-slate-500">+{dayJobs.length - 3} more</p> : null}</div></div>; })}</div></div> : <div className={`grid gap-4 ${view === "week" ? "lg:grid-cols-7" : "grid-cols-1"}`}>{days.map((day) => { const dayJobs = filteredJobs.filter((job) => jobOccursOn(job, day)); return <section key={dateKey(day)} className="min-h-44 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="border-b border-slate-200 pb-3"><p className="text-sm font-semibold text-slate-500">{day.toLocaleDateString(undefined, { weekday: "long" })}</p><p className="text-lg font-bold">{day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p></div><div className="mt-3 space-y-3">{dayJobs.length ? dayJobs.map((job) => <ScheduleCard key={job.id} job={job} customerLabel={customerName(job.customer_id)} propertyLabel={propertyName(job.property_id)} crewLabel={crews.find((crew) => crew.crew_name?.trim() === job.crew?.trim())?.crew_name || job.crew || "Unassigned"} onEdit={openEditor} />) : <p className="py-6 text-center text-sm text-slate-400">No scheduled jobs</p>}</div></section>; })}</div>}
 
-    {editingJob ? <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-5"><div role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-6 shadow-2xl sm:rounded-2xl"><div className="flex items-start justify-between gap-4"><div><h2 id="schedule-dialog-title" className="text-2xl font-bold">Edit schedule</h2><p className="mt-1 text-slate-600">{editingJob.job_name || "Unnamed job"}</p></div><button type="button" onClick={() => setEditingJob(null)} aria-label="Close schedule editor" className="text-2xl text-slate-500">×</button></div><form onSubmit={saveSchedule} className="mt-6 space-y-5"><div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2"><span className="text-sm font-medium">Scheduled start *</span><input type="date" value={scheduleForm.scheduled_start} onChange={(event) => setScheduleForm((current) => ({ ...current, scheduled_start: event.target.value }))} className="w-full rounded-lg border border-slate-300 p-3" /></label><label className="space-y-2"><span className="text-sm font-medium">Scheduled finish</span><input type="date" value={scheduleForm.scheduled_end} onChange={(event) => setScheduleForm((current) => ({ ...current, scheduled_end: event.target.value }))} className="w-full rounded-lg border border-slate-300 p-3" /></label><label className="space-y-2"><span className="text-sm font-medium">Crew</span><input value={scheduleForm.crew} onChange={(event) => setScheduleForm((current) => ({ ...current, crew: event.target.value }))} placeholder="Crew name" className="w-full rounded-lg border border-slate-300 p-3" /></label><label className="space-y-2"><span className="text-sm font-medium">Priority</span><select value={scheduleForm.priority} onChange={(event) => setScheduleForm((current) => ({ ...current, priority: event.target.value }))} className="w-full rounded-lg border border-slate-300 bg-white p-3">{priorities.map((priority) => <option key={priority}>{priority}</option>)}</select></label><label className="space-y-2 sm:col-span-2"><span className="text-sm font-medium">Status</span><select value={scheduleForm.status} onChange={(event) => setScheduleForm((current) => ({ ...current, status: event.target.value }))} className="w-full rounded-lg border border-slate-300 bg-white p-3">{statuses.map((status) => <option key={status}>{status}</option>)}</select></label></div>{message ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{message}</div> : null}<div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><button type="button" disabled={saving} onClick={() => setEditingJob(null)} className="rounded-lg border border-slate-300 px-5 py-3 font-semibold">Cancel</button><button disabled={saving} className="rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{saving ? "Saving..." : "Save schedule"}</button></div></form></div></div> : null}
+    {editingJob ? <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-5"><div role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-6 shadow-2xl sm:rounded-2xl"><div className="flex items-start justify-between gap-4"><div><h2 id="schedule-dialog-title" className="text-2xl font-bold">Edit schedule</h2><p className="mt-1 text-slate-600">{editingJob.job_name || "Unnamed job"}</p></div><button type="button" onClick={() => setEditingJob(null)} aria-label="Close schedule editor" className="text-2xl text-slate-500">×</button></div><form onSubmit={saveSchedule} className="mt-6 space-y-5"><div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2"><span className="text-sm font-medium">Scheduled start *</span><input type="date" value={scheduleForm.scheduled_start} onChange={(event) => setScheduleForm((current) => ({ ...current, scheduled_start: event.target.value }))} className="w-full rounded-lg border border-slate-300 p-3" /></label><label className="space-y-2"><span className="text-sm font-medium">Scheduled finish</span><input type="date" value={scheduleForm.scheduled_end} onChange={(event) => setScheduleForm((current) => ({ ...current, scheduled_end: event.target.value }))} className="w-full rounded-lg border border-slate-300 p-3" /></label><label className="space-y-2"><span className="text-sm font-medium">Crew</span><select value={scheduleForm.crew} onChange={(event) => setScheduleForm((current) => ({ ...current, crew: event.target.value }))} className="w-full rounded-lg border border-slate-300 bg-white p-3"><option value="">Unassigned</option>{crewOptions.map((crew) => <option key={crew} value={crew}>{crew}</option>)}</select></label><label className="space-y-2"><span className="text-sm font-medium">Priority</span><select value={scheduleForm.priority} onChange={(event) => setScheduleForm((current) => ({ ...current, priority: event.target.value }))} className="w-full rounded-lg border border-slate-300 bg-white p-3">{priorities.map((priority) => <option key={priority}>{priority}</option>)}</select></label><label className="space-y-2 sm:col-span-2"><span className="text-sm font-medium">Status</span><select value={scheduleForm.status} onChange={(event) => setScheduleForm((current) => ({ ...current, status: event.target.value }))} className="w-full rounded-lg border border-slate-300 bg-white p-3">{statuses.map((status) => <option key={status}>{status}</option>)}</select></label></div>{message ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{message}</div> : null}<div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><button type="button" disabled={saving} onClick={() => setEditingJob(null)} className="rounded-lg border border-slate-300 px-5 py-3 font-semibold">Cancel</button><button disabled={saving} className="rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{saving ? "Saving..." : "Save schedule"}</button></div></form></div></div> : null}
   </main>;
 }

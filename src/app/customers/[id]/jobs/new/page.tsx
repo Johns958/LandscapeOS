@@ -15,7 +15,14 @@ export default function NewCustomerJobPage() {
 
   useEffect(() => {
     if (!customerId) return;
-    supabase.from("properties").select("id,property_name").eq("customer_id", customerId).order("property_name").then(({ data }) => setProperties(data ?? []));
+    supabase
+      .from("properties")
+      .select("id,property_name")
+      .eq("customer_id", customerId)
+      .order("property_name")
+      .then(({ data }) =>
+        setProperties((data ?? []).map((row) => ({ id: row.id, property_name: row.property_name ?? "" }))),
+      );
   }, [customerId]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {

@@ -17,7 +17,7 @@ export default function EditEstimatePage() {
     let active = true;
     Promise.all([
       supabase.from("estimates").select("id,customer_id,property_id,estimate_number,project_name,project_type,status,overhead_percent,profit_percent,tax_percent,valid_until,notes").eq("id", id).maybeSingle(),
-      supabase.from("estimate_items").select("id,category,description,quantity,unit,material_cost,labor_hours,labor_rate,equipment_cost,unit_price").eq("estimate_id", id).order("sort_order"),
+      supabase.from("estimate_items").select("id,category,description,quantity,unit,material_cost,labor_hours,labor_rate,equipment_cost,unit_price,pricing_library_item_id,production_profile_mode,production_template_id,production_template_name_snapshot,production_quantity,production_unit,production_days,production_required_crews,production_setup_time_minutes,production_cleanup_time_minutes,production_estimated_labor_hours,production_labor_hours_per_unit,production_equipment_hours,production_equipment_quantity,production_primary_equipment,production_secondary_equipment,production_waste_factor_percent,production_material_yield,production_packaging_unit,production_season,production_weather_sensitive,production_work_environment,production_notes").eq("estimate_id", id).order("sort_order"),
     ]).then(([estimateResult, itemResult]) => {
       if (!active) return;
       const queryError = estimateResult.error ?? itemResult.error;

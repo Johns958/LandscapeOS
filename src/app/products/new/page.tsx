@@ -4,8 +4,22 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
 import { supabase } from "@/lib/supabase";
+import type { Database } from "@/types/database.generated";
 
 const fields = [{"name": "product_number", "label": "Product number", "type": "text"}, {"name": "product_name", "label": "Product name", "type": "text"}, {"name": "manufacturer", "label": "Manufacturer", "type": "text"}, {"name": "category", "label": "Category", "type": "text"}, {"name": "subcategory", "label": "Subcategory", "type": "text"}, {"name": "unit_of_measure", "label": "Unit of measure", "type": "text"}, {"name": "unit_cost", "label": "Unit cost", "type": "number"}, {"name": "sell_price", "label": "Sell price", "type": "number"}, {"name": "notes", "label": "Notes", "type": "textarea"}];
+type ProductInsert = Database["public"]["Tables"]["products"]["Insert"];
+
+function toOptionalText(value: FormDataEntryValue | null): string | null {
+  const text = String(value ?? "").trim();
+  return text ? text : null;
+}
+
+function toOptionalNumber(value: FormDataEntryValue | null): number | null {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
 
 export default function NewRecordPage() {
   const router = useRouter();
@@ -17,12 +31,17 @@ export default function NewRecordPage() {
     setSaving(true);
     setMessage("");
     const formData = new FormData(event.currentTarget);
-    const record: Record<string, string | number | boolean | null> = {};
-    for (const field of fields) {
-      if (field.type === "checkbox") record[field.name] = formData.get(field.name) === "on";
-      else if (field.type === "number") record[field.name] = formData.get(field.name) ? Number(formData.get(field.name)) : 0;
-      else record[field.name] = String(formData.get(field.name) ?? "") || null;
-    }
+    const record: ProductInsert = {
+      product_name: String(formData.get("product_name") ?? "").trim(),
+      product_number: toOptionalText(formData.get("product_number")),
+      manufacturer: toOptionalText(formData.get("manufacturer")),
+      category: toOptionalText(formData.get("category")),
+      subcategory: toOptionalText(formData.get("subcategory")),
+      unit_of_measure: toOptionalText(formData.get("unit_of_measure")),
+      unit_cost: toOptionalNumber(formData.get("unit_cost")),
+      sell_price: toOptionalNumber(formData.get("sell_price")),
+      notes: toOptionalText(formData.get("notes")),
+    };
     const { error } = await supabase.from("products").insert(record);
     setSaving(false);
     if (error) { setMessage(error.message); return; }

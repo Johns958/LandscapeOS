@@ -52,7 +52,7 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm xl:col-span-2">
           <h2 className="text-lg font-semibold">Operations overview</h2>
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
-            {[['/estimates/new','Create estimate'],['/jobs/new','Schedule job'],['/properties/new','Add property']].map(([href,label]) => (
+            {[['/routes','Manage routes'],['/missed-services','Review missed services'],['/reports','Open billing reports']].map(([href,label]) => (
               <Link key={href} href={href} className="rounded-xl border border-slate-200 p-5 font-semibold hover:border-emerald-400 hover:bg-emerald-50">{label} →</Link>
             ))}
           </div>
@@ -60,7 +60,7 @@ export default function DashboardPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <h2 className="text-lg font-semibold">Quick actions</h2>
           <div className="mt-5 space-y-3">
-            {[['/customers/new','+ Add customer'],['/products/new','+ Add product'],['/plants/new','+ Add plant'],['/suppliers/new','+ Add supplier']].map(([href,label]) => (
+            {[['/customers/new','+ Add customer'],['/properties/new','+ Add property'],['/jobs/new','+ Add job'],['/estimates/new','+ Add estimate'],['/estimates/pricing-library','Pricing Library']].map(([href,label]) => (
               <Link key={href} href={href} className="block rounded-lg border border-slate-300 px-4 py-3 font-semibold hover:bg-slate-50">{label}</Link>
             ))}
           </div>

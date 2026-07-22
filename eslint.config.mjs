@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Workspace archives and generated artifacts:
+    ".codex-backups/**",
+    "recovery-backup-*/**",
+    "playwright-report/**",
+    "test-results/**",
   ]),
 ]);
 

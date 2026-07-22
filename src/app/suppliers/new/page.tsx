@@ -4,8 +4,15 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
 import { supabase } from "@/lib/supabase";
+import type { Database } from "@/types/database.generated";
 
 const fields = [{"name": "supplier_name", "label": "Supplier name", "type": "text"}, {"name": "category", "label": "Category", "type": "text"}, {"name": "contact_name", "label": "Contact name", "type": "text"}, {"name": "phone", "label": "Phone", "type": "text"}, {"name": "email", "label": "Email", "type": "email"}, {"name": "website", "label": "Website", "type": "text"}, {"name": "account_number", "label": "Account number", "type": "text"}, {"name": "notes", "label": "Notes", "type": "textarea"}];
+type SupplierInsert = Database["public"]["Tables"]["suppliers"]["Insert"];
+
+function toOptionalText(value: FormDataEntryValue | null): string | null {
+  const text = String(value ?? "").trim();
+  return text ? text : null;
+}
 
 export default function NewRecordPage() {
   const router = useRouter();
@@ -17,12 +24,16 @@ export default function NewRecordPage() {
     setSaving(true);
     setMessage("");
     const formData = new FormData(event.currentTarget);
-    const record: Record<string, string | number | boolean | null> = {};
-    for (const field of fields) {
-      if (field.type === "checkbox") record[field.name] = formData.get(field.name) === "on";
-      else if (field.type === "number") record[field.name] = formData.get(field.name) ? Number(formData.get(field.name)) : 0;
-      else record[field.name] = String(formData.get(field.name) ?? "") || null;
-    }
+    const record: SupplierInsert = {
+      supplier_name: String(formData.get("supplier_name") ?? "").trim(),
+      contact_name: toOptionalText(formData.get("contact_name")),
+      email: toOptionalText(formData.get("email")),
+      phone: toOptionalText(formData.get("phone")),
+      website: toOptionalText(formData.get("website")),
+      account_number: toOptionalText(formData.get("account_number")),
+      category: toOptionalText(formData.get("category")),
+      notes: toOptionalText(formData.get("notes")),
+    };
     const { error } = await supabase.from("suppliers").insert(record);
     setSaving(false);
     if (error) { setMessage(error.message); return; }
