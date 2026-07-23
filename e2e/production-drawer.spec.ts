@@ -32,6 +32,7 @@ function setupDiagnostics(page: Page): void {
 
     console.log(`[request failed] ${request.method()} ${url} - ${request.failure()?.errorText}`);
   });
+
 }
 
 async function openPricingLibraryAndWaitForProducts(page: Page): Promise<void> {
@@ -114,6 +115,8 @@ test('production drawer save actions keep state and restore assignment', async (
     throw new Error('Seeded product was not created. Check seeding logs and Supabase credentials.');
   }
 
+  const seeded = seededProduct;
+
   await openPricingLibraryAndWaitForProducts(page);
   await clearFiltersAndSearch(page);
   const variationRow = await openSeededGroupById(page, seededProduct);
@@ -149,7 +152,7 @@ test('production drawer save actions keep state and restore assignment', async (
   await expect(currentAssignmentValue).toHaveText('No Production Assigned');
 
   await expect.poll(async () => {
-    const snapshot = await getProductionAssignmentSnapshotForProduct(seededProduct.id);
+    const snapshot = await getProductionAssignmentSnapshotForProduct(seeded.id);
     return snapshot?.profileMode ?? null;
   }, {
     timeout: 15_000,

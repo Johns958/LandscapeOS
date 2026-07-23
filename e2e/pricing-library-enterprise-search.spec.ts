@@ -18,6 +18,12 @@ type TaxonomySeed = {
   itemGroupName: string;
 };
 
+type PartialTaxonomySeed = {
+  categoryId?: string;
+  subcategoryId?: string;
+  itemGroupId?: string;
+};
+
 let cachedDotEnvLocal: Record<string, string> | null = null;
 const PRODUCTION_PROJECT_REF = 'seotisgafytmjdddxvrj';
 const REQUIRED_E2E_URL_ENV = 'E2E_SUPABASE_URL';
@@ -26,6 +32,7 @@ let assignedSeed: SeededProduct | null = null;
 let unassignedSeed: SeededProduct | null = null;
 let taxonomySeed: TaxonomySeed | null = null;
 let assignedSeedDescription = '';
+let partialTaxonomySeed: PartialTaxonomySeed | null = null;
 
 function readDotEnvLocal(): Record<string, string> {
   if (cachedDotEnvLocal) return cachedDotEnvLocal;
@@ -135,6 +142,7 @@ async function seedTaxonomyAssignment(itemId: string): Promise<TaxonomySeed> {
   if (categoryInsert.error || !categoryInsert.data?.id) {
     throw new Error(`Failed to seed taxonomy category: ${categoryInsert.error?.message || 'unknown'}`);
   }
+  partialTaxonomySeed = { categoryId: categoryInsert.data.id };
 
   const subcategoryInsert = await client
     .from('pricing_taxonomy_subcategories')
@@ -145,6 +153,7 @@ async function seedTaxonomyAssignment(itemId: string): Promise<TaxonomySeed> {
   if (subcategoryInsert.error || !subcategoryInsert.data?.id) {
     throw new Error(`Failed to seed taxonomy subcategory: ${subcategoryInsert.error?.message || 'unknown'}`);
   }
+  partialTaxonomySeed = { ...partialTaxonomySeed, subcategoryId: subcategoryInsert.data.id };
 
   const groupInsert = await client
     .from('pricing_taxonomy_item_groups')
@@ -155,6 +164,7 @@ async function seedTaxonomyAssignment(itemId: string): Promise<TaxonomySeed> {
   if (groupInsert.error || !groupInsert.data?.id) {
     throw new Error(`Failed to seed taxonomy item group: ${groupInsert.error?.message || 'unknown'}`);
   }
+  partialTaxonomySeed = { ...partialTaxonomySeed, itemGroupId: groupInsert.data.id };
 
   const assignmentUpsert = await client
     .from('pricing_taxonomy_item_group_assignments')
@@ -218,6 +228,36 @@ async function cleanupTaxonomySeed(seed: TaxonomySeed, itemId: string): Promise<
     .eq('id', seed.categoryId);
 }
 
+async function cleanupPartialTaxonomySeed(partial: PartialTaxonomySeed): Promise<void> {
+  const client = createSupabaseAdminClient();
+
+  if (partial.itemGroupId) {
+    await client
+      .from('pricing_taxonomy_item_group_assignments')
+      .delete()
+      .eq('item_group_id', partial.itemGroupId);
+
+    await client
+      .from('pricing_taxonomy_item_groups')
+      .delete()
+      .eq('id', partial.itemGroupId);
+  }
+
+  if (partial.subcategoryId) {
+    await client
+      .from('pricing_taxonomy_subcategories')
+      .delete()
+      .eq('id', partial.subcategoryId);
+  }
+
+  if (partial.categoryId) {
+    await client
+      .from('pricing_taxonomy_categories')
+      .delete()
+      .eq('id', partial.categoryId);
+  }
+}
+
 test.beforeAll(async () => {
   assignedSeed = await seedProductForProductionDrawerTest();
   unassignedSeed = await seedProductForProductionDrawerTest();
@@ -227,18 +267,25 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (assignedSeed && taxonomySeed) {
-    await cleanupTaxonomySeed(taxonomySeed, assignedSeed.id);
-  }
+  try {
+    if (assignedSeed && taxonomySeed) {
+      await cleanupTaxonomySeed(taxonomySeed, assignedSeed.id);
+    } else if (partialTaxonomySeed) {
+      await cleanupPartialTaxonomySeed(partialTaxonomySeed);
+    }
+  } finally {
+    if (assignedSeed) {
+      await cleanupSeededProduct(assignedSeed);
+      assignedSeed = null;
+    }
 
-  if (assignedSeed) {
-    await cleanupSeededProduct(assignedSeed);
-    assignedSeed = null;
-  }
+    if (unassignedSeed) {
+      await cleanupSeededProduct(unassignedSeed);
+      unassignedSeed = null;
+    }
 
-  if (unassignedSeed) {
-    await cleanupSeededProduct(unassignedSeed);
-    unassignedSeed = null;
+    taxonomySeed = null;
+    partialTaxonomySeed = null;
   }
 });
 
@@ -320,16 +367,7 @@ test('PL-2 pricing library layout matches approved structure', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Clear All Filters' })).toBeVisible();
   await expect(page.getByRole('button', { name: '+ New Pricing Item' })).toBeVisible();
 
-  await expect(page.getByRole('button', { name: 'Residential Landscape' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Commercial Landscape' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Irrigation' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Mowing' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Snow Removal' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Equipment' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'All Divisions' })).toBeVisible();
-
   await ensureAdvancedFiltersVisible(page);
-  await expect(page.getByLabel('Estimate Type').first()).toBeVisible();
   await expect(page.getByLabel('Category').first()).toBeVisible();
   await expect(page.getByLabel('Subcategory').first()).toBeVisible();
   await expect(page.getByLabel('Item Group').first()).toBeVisible();
@@ -339,8 +377,6 @@ test('PL-2 pricing library layout matches approved structure', async ({ page }) 
   await expect(page.getByLabel('Show Legacy Unassigned Only').first()).toBeVisible();
   await expect(page.getByLabel('Sort Field').first()).toBeVisible();
   await expect(page.getByLabel('Sort Direction').first()).toBeVisible();
-
-  await expect(page.getByText(/All Divisions|Residential Landscape|Commercial Landscape/i).first()).toBeVisible();
 
   await expect(page.getByRole('columnheader', { name: 'Favorite' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Item Code' })).toBeVisible();

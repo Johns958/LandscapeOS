@@ -6,20 +6,28 @@
  * Supports All Items + canonical estimate-type views
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { PricingLibraryImportModal } from "@/components/estimates/pricing-library-import-modal";
+import { PricingLibraryFilterChips } from "@/components/estimates/pricing-library/filter-chips";
+import { PricingLibraryProductionDrawer } from "@/components/estimates/pricing-library/production-drawer";
+import { PricingLibraryResultsToolbar } from "@/components/estimates/pricing-library/results-toolbar";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { estimateTypes, isEstimateType, type EstimateType } from "@/lib/estimate-types";
+import { type ProductionProvenanceLookup } from "@/lib/production-provenance";
 import {
-  getDefaultProductionProvenance,
-  loadProductionProvenanceLookup,
-  toProductionProvenanceDisplay,
-  type ProductionProvenanceLookup,
-} from "@/lib/production-provenance";
+  loadPricingLibraryProductionMetadata,
+  type ProductionAssignmentRow,
+  type ProductionCustomProfileRow,
+  type ProductionSummaryRow,
+  type ProductionTemplateEquipmentSummaryRow,
+  type ProductionTemplateSummaryRow,
+} from "@/lib/pricing-library-production-metadata";
 import {
   type PricingTaxonomyAssignmentRow,
   type PricingTaxonomyCategoryRow,
   type PricingTaxonomyItemGroupRow,
+  resolveOrganizationLabel,
   type PricingTaxonomySubcategoryRow,
 } from "@/lib/pricing-taxonomy";
 import {
@@ -30,6 +38,8 @@ import {
   type PricingLibraryEnterpriseRow,
   type PricingLibraryEnterpriseSortBy,
 } from "@/lib/pricing-library";
+import { buildCategoryFilterOptions } from "@/lib/pricing-category-options";
+import { sanitizeFilterHierarchy } from "@/lib/pricing-filter-hierarchy";
 import { supabase } from "@/lib/supabase";
 import type { Database } from "@/types/database.generated";
 
@@ -82,141 +92,13 @@ type PricingLibraryRow = Pick<
   | "pricing_reviewed_at"
   | "created_at"
   | "updated_at"
->;
+> & {
+  category: string | null;
+  subcategory: string | null;
+  item_group: string | null;
+};
 
 type ProductionAssignmentMode = "none" | "template" | "custom";
-
-type ProductionSummaryRow = {
-  total_templates: number | null;
-  active_templates: number | null;
-  inactive_templates: number | null;
-  templates_needing_review: number | null;
-  items_using_templates: number | null;
-  items_using_custom_profiles: number | null;
-  items_without_production: number | null;
-  custom_profiles_needing_review: number | null;
-  favorite_templates: number | null;
-};
-
-function toProductionSummaryRow(
-  value:
-    | Array<{
-      total_templates: number;
-      active_templates: number;
-      inactive_templates: number;
-      templates_needing_review: number;
-      items_using_templates: number;
-      items_using_custom_profiles: number;
-      items_without_production: number;
-      custom_profiles_needing_review: number;
-      favorite_templates: number;
-    }>
-    | null
-    | undefined,
-): ProductionSummaryRow | null {
-  const row = value?.[0];
-  if (!row) return null;
-
-  return {
-    total_templates: row.total_templates,
-    active_templates: row.active_templates,
-    inactive_templates: row.inactive_templates,
-    templates_needing_review: row.templates_needing_review,
-    items_using_templates: row.items_using_templates,
-    items_using_custom_profiles: row.items_using_custom_profiles,
-    items_without_production: row.items_without_production,
-    custom_profiles_needing_review: row.custom_profiles_needing_review,
-    favorite_templates: row.favorite_templates,
-  };
-}
-
-type ProductionTemplatesRow = Database["public"]["Tables"]["production_templates"]["Row"];
-type ProductionAssignmentsRow = Database["public"]["Tables"]["pricing_library_production_assignments"]["Row"];
-type ProductionCustomProfilesRow = Database["public"]["Tables"]["pricing_library_custom_production_profiles"]["Row"];
-type ProductionTemplateEquipmentRow = Database["public"]["Tables"]["production_template_equipment"]["Row"];
-
-type ProductionTemplateSummaryRow = Pick<
-  ProductionTemplatesRow,
-  | "id"
-  | "name"
-  | "category"
-  | "crew_size"
-  | "production_quantity"
-  | "production_unit"
-  | "setup_time_minutes"
-  | "cleanup_time_minutes"
-  | "status"
-  | "favorite"
-  | "active"
-  | "updated_at"
-  | "production_review_status"
-  | "source_id"
-  | "source_version_id"
-  | "source_reference"
-> & { usage_count?: number | null };
-
-type ProductionAssignmentRow = Pick<
-  ProductionAssignmentsRow,
-  "pricing_library_item_id" | "profile_mode" | "production_template_id"
-> & { profile_mode: ProductionAssignmentMode | null };
-
-type ProductionCustomProfileRow = Pick<
-  ProductionCustomProfilesRow,
-  | "pricing_library_item_id"
-  | "template_source_id"
-  | "profile_name"
-  | "crew_size"
-  | "production_quantity"
-  | "production_unit"
-  | "estimated_labor_hours"
-  | "setup_time_minutes"
-  | "cleanup_time_minutes"
-  | "difficulty"
-  | "waste_factor_percent"
-  | "material_yield"
-  | "packaging_unit"
-  | "season"
-  | "weather_sensitive"
-  | "work_environment"
-  | "notes"
-  | "production_review_status"
-  | "production_reviewed_at"
-  | "updated_at"
-  | "source_id"
-  | "source_version_id"
-  | "source_reference"
->;
-
-type ProductionTemplateEquipmentSummaryRow = Pick<
-  ProductionTemplateEquipmentRow,
-  "template_id" | "role" | "equipment_name" | "equipment_hours" | "equipment_quantity"
->;
-
-type ProductionEditorDraft = {
-  itemId: string;
-  mode: ProductionAssignmentMode;
-  productionTemplateId: string;
-  profileName: string;
-  crewSize: string;
-  productionQuantity: string;
-  productionUnit: string;
-  estimatedLaborHours: string;
-  setupTimeMinutes: string;
-  cleanupTimeMinutes: string;
-  difficulty: string;
-  wasteFactorPercent: string;
-  materialYield: string;
-  packagingUnit: string;
-  season: string;
-  weatherSensitive: boolean;
-  workEnvironment: string;
-  notes: string;
-  primaryEquipment: string;
-  secondaryEquipment: string;
-  equipmentQuantity: string;
-  equipmentHours: string;
-  productionReviewStatus: string;
-};
 
 type DuplicateGroup = {
   key: string;
@@ -291,16 +173,6 @@ function duplicateKey(item: PricingLibraryRow) {
 function estimateTypeFilterLabel(value: EstimateTypeFilter) {
   return value === ALL_ITEMS_FILTER ? "All Items" : value;
 }
-
-const divisionTabs: Array<{ label: string; value: EstimateTypeFilter }> = [
-  { label: "Residential Landscape", value: "Residential Landscape" },
-  { label: "Commercial Landscape", value: "Commercial Landscape" },
-  { label: "Irrigation", value: "Irrigation" },
-  { label: "Mowing", value: "Mowing" },
-  { label: "Snow Removal", value: "Snow Removal" },
-  { label: "Equipment", value: ALL_ITEMS_FILTER },
-  { label: "All Divisions", value: ALL_ITEMS_FILTER },
-];
 
 function compareBlankLastAlphabetical(left: string | null | undefined, right: string | null | undefined) {
   const leftTrimmed = String(left || "").trim();
@@ -388,6 +260,10 @@ function extractCategoryFromDescription(value: string | null | undefined) {
 }
 
 function mapEnterpriseRowToPricingRow(row: PricingLibraryEnterpriseRow): PricingLibraryRow {
+  const resolvedCategory = resolveOrganizationLabel(row.direct_category, row.taxonomy_category_name);
+  const resolvedSubcategory = resolveOrganizationLabel(row.direct_subcategory, row.taxonomy_subcategory_name);
+  const resolvedItemGroup = resolveOrganizationLabel(row.direct_item_group, row.taxonomy_item_group_name);
+
   return {
     id: row.id,
     item_code: row.item_code || "",
@@ -411,6 +287,9 @@ function mapEnterpriseRowToPricingRow(row: PricingLibraryEnterpriseRow): Pricing
     pricing_reviewed_at: row.pricing_reviewed_at,
     created_at: row.updated_at,
     updated_at: row.updated_at,
+    category: resolvedCategory,
+    subcategory: resolvedSubcategory,
+    item_group: resolvedItemGroup,
   };
 }
 
@@ -425,7 +304,8 @@ export default function PricingLibraryPage() {
 
   const [requireUniqueDescSpec, setRequireUniqueDescSpec] = useState(false);
   const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
+  const debouncedSearchTerm = useDebouncedValue(searchInput, 300);
+  const [importRefreshTick, setImportRefreshTick] = useState(0);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(true);
   const [enterpriseFilters, setEnterpriseFilters] = useState<EnterpriseFilterState>({
     categoryId: "",
@@ -441,6 +321,7 @@ export default function PricingLibraryPage() {
     pageSize: 25,
   });
   const [totalSearchCount, setTotalSearchCount] = useState(0);
+  const [countUnavailable, setCountUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchLoading, setSearchLoading] = useState(false);
   const [error, setError] = useState("");
@@ -471,13 +352,7 @@ export default function PricingLibraryPage() {
     defaultSourceName: "T&J Company Standard",
     defaultVersionName: "Current Company Standard",
   });
-  const [selectedProductionItem, setSelectedProductionItem] = useState<PricingLibraryRow | null>(null);
-  const [productionEditorOpen, setProductionEditorOpen] = useState(false);
-  const [productionEditorDraft, setProductionEditorDraft] = useState<ProductionEditorDraft | null>(null);
-  const [productionEditorBusy, setProductionEditorBusy] = useState(false);
-  const [productionEditorMessage, setProductionEditorMessage] = useState("");
-  const [productionTemplateSearch, setProductionTemplateSearch] = useState("");
-  const [productionTemplateCategoryFilter, setProductionTemplateCategoryFilter] = useState("all");
+  const [productionDrawerItem, setProductionDrawerItem] = useState<PricingLibraryRow | null>(null);
   const [addGroupOpen, setAddGroupOpen] = useState(false);
   const [addGroupBusy, setAddGroupBusy] = useState(false);
   const [addGroupMessage, setAddGroupMessage] = useState("");
@@ -501,8 +376,6 @@ export default function PricingLibraryPage() {
   const [bulkMessage, setBulkMessage] = useState("");
   const [bulkDraft, setBulkDraft] = useState<BulkReviewDraft>({ supplier: "", category: "", estimateType: ALL_ITEMS_FILTER });
   const [recentWindowStart, setRecentWindowStart] = useState(0);
-  const productionDrawerPanelRef = useRef<HTMLDivElement | null>(null);
-  const productionDrawerCloseRef = useRef<HTMLButtonElement | null>(null);
 
   function copyItemCode(itemCode: string | null | undefined) {
     const value = String(itemCode || "").trim();
@@ -521,150 +394,21 @@ export default function PricingLibraryPage() {
       .catch(() => setBulkMessage("Could not copy Item Code."));
   }
 
-  function getProductionTemplateUsageCount(templateId: string) {
-    return productionTemplates.find((template) => template.id === templateId)?.usage_count ?? 0;
-  }
-
-  function getTemplateProvenance(templateId: string | null | undefined) {
-    const defaults = getDefaultProductionProvenance(productionProvenanceLookup);
-    const template = templateId ? productionTemplates.find((entry) => entry.id === templateId) : null;
-    if (!template) {
-      return {
-        sourceName: defaults.sourceName,
-        versionName: defaults.versionName,
-        reference: null as string | null,
-      };
-    }
-
-    return toProductionProvenanceDisplay(
-      {
-        source_id: template.source_id,
-        source_version_id: template.source_version_id,
-        source_reference: template.source_reference,
-      },
-      productionProvenanceLookup,
-    );
-  }
-
-  function getCustomProfileProvenance(itemId: string | null | undefined) {
-    const defaults = getDefaultProductionProvenance(productionProvenanceLookup);
-    if (!itemId) {
-      return {
-        sourceName: defaults.sourceName,
-        versionName: defaults.versionName,
-        reference: null as string | null,
-      };
-    }
-
-    const profile = productionProfiles[itemId];
-    if (!profile) {
-      return {
-        sourceName: defaults.sourceName,
-        versionName: defaults.versionName,
-        reference: null as string | null,
-      };
-    }
-
-    return toProductionProvenanceDisplay(
-      {
-        source_id: profile.source_id,
-        source_version_id: profile.source_version_id,
-        source_reference: profile.source_reference,
-      },
-      productionProvenanceLookup,
-    );
-  }
-
   async function refreshProductionMetadata() {
-    const [summaryResult, templateResult, assignmentResult, profileResult, equipmentResult, usageResult, provenanceLookup] = await Promise.all([
-      supabase.rpc("production_library_dashboard_summary"),
-      supabase
-        .from("production_templates")
-        .select("id, name, category, crew_size, production_quantity, production_unit, setup_time_minutes, cleanup_time_minutes, status, favorite, active, updated_at, production_review_status, source_id, source_version_id, source_reference")
-        .order("favorite", { ascending: false })
-        .order("updated_at", { ascending: false }),
-      supabase
-        .from("pricing_library_production_assignments")
-        .select("pricing_library_item_id, profile_mode, production_template_id"),
-      supabase
-        .from("pricing_library_custom_production_profiles")
-        .select("pricing_library_item_id, template_source_id, profile_name, crew_size, production_quantity, production_unit, estimated_labor_hours, setup_time_minutes, cleanup_time_minutes, difficulty, waste_factor_percent, material_yield, packaging_unit, season, weather_sensitive, work_environment, notes, production_review_status, production_reviewed_at, updated_at, source_id, source_version_id, source_reference"),
-      supabase
-        .from("production_template_equipment")
-        .select("template_id, role, equipment_name, equipment_hours, equipment_quantity"),
-      supabase
-        .from("production_template_usage_counts")
-        .select("template_id, usage_count, last_assigned_at"),
-      loadProductionProvenanceLookup(supabase),
-    ]);
-
-    setProductionProvenanceLookup(provenanceLookup);
-
-    if (!summaryResult.error) {
-      setProductionSummary(toProductionSummaryRow(summaryResult.data));
-      setProductionSummaryError("");
-    } else {
-      setProductionSummaryError(summaryResult.error.message);
-      setProductionSummary(null);
-    }
-
-    if (!templateResult.error) {
-      const usageMap = new Map<string, number>();
-      if (!usageResult.error) {
-        (usageResult.data ?? []).forEach((row) => {
-          const typed = row as { template_id: string; usage_count: number | null };
-          usageMap.set(typed.template_id, Number(typed.usage_count || 0));
-        });
-      }
-
-      setProductionTemplates(((templateResult.data ?? []) as ProductionTemplateSummaryRow[]).map((template) => ({
-        ...template,
-        usage_count: usageMap.get(template.id) ?? 0,
-      })));
-    }
-
-    if (assignmentResult.error) {
-      setProductionAssignments({});
-    } else {
-      const nextAssignments: Record<string, ProductionAssignmentRow> = {};
-      (assignmentResult.data ?? []).forEach((row) => {
-        const typed = row as ProductionAssignmentRow;
-        nextAssignments[typed.pricing_library_item_id] = typed;
-      });
-      setProductionAssignments(nextAssignments);
-    }
-
-    if (profileResult.error) {
-      setProductionProfiles({});
-    } else {
-      const nextProfiles: Record<string, ProductionCustomProfileRow> = {};
-      (profileResult.data ?? []).forEach((row) => {
-        const typed = row as ProductionCustomProfileRow;
-        nextProfiles[typed.pricing_library_item_id] = typed;
-      });
-      setProductionProfiles(nextProfiles);
-    }
-
-    if (equipmentResult.error) {
-      setProductionTemplateEquipment({});
-    } else {
-      const nextEquipment: Record<string, ProductionTemplateEquipmentSummaryRow[]> = {};
-      (equipmentResult.data ?? []).forEach((row) => {
-        const typed = row as ProductionTemplateEquipmentSummaryRow;
-        if (!nextEquipment[typed.template_id]) nextEquipment[typed.template_id] = [];
-        nextEquipment[typed.template_id].push(typed);
-      });
-      setProductionTemplateEquipment(nextEquipment);
-    }
+    const metadata = await loadPricingLibraryProductionMetadata(supabase);
+    setProductionProvenanceLookup(metadata.productionProvenanceLookup);
+    setProductionSummary(metadata.productionSummary);
+    setProductionSummaryError(metadata.productionSummaryError);
+    setProductionTemplates(metadata.productionTemplates);
+    setProductionAssignments(metadata.productionAssignments);
+    setProductionProfiles(metadata.productionProfiles);
+    setProductionTemplateEquipment(metadata.productionTemplateEquipment);
   }
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearchTerm(searchInput);
-    }, 180);
-
-    return () => clearTimeout(timer);
-  }, [searchInput]);
+  function refreshSearchAndProduction() {
+    setImportRefreshTick((current) => current + 1);
+    void refreshProductionMetadata();
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -701,26 +445,8 @@ export default function PricingLibraryPage() {
         setRequireUniqueDescSpec(nextRequireUniqueDescSpec);
         setRecentWindowStart(new Date().getTime() - (1000 * 60 * 60 * 24 * 7));
 
-        const [summaryResult, templateResult, assignmentResult, profileResult, equipmentResult, usageResult, provenanceLookup, taxonomyCategoriesResult, taxonomySubcategoriesResult, taxonomyItemGroupsResult] = await Promise.all([
-          supabase.rpc("production_library_dashboard_summary"),
-          supabase
-            .from("production_templates")
-            .select("id, name, category, crew_size, production_quantity, production_unit, setup_time_minutes, cleanup_time_minutes, status, favorite, active, updated_at, production_review_status, source_id, source_version_id, source_reference")
-            .order("favorite", { ascending: false })
-            .order("updated_at", { ascending: false }),
-          supabase
-            .from("pricing_library_production_assignments")
-            .select("pricing_library_item_id, profile_mode, production_template_id"),
-          supabase
-            .from("pricing_library_custom_production_profiles")
-            .select("pricing_library_item_id, template_source_id, profile_name, crew_size, production_quantity, production_unit, estimated_labor_hours, setup_time_minutes, cleanup_time_minutes, difficulty, waste_factor_percent, material_yield, packaging_unit, season, weather_sensitive, work_environment, notes, production_review_status, production_reviewed_at, updated_at, source_id, source_version_id, source_reference"),
-          supabase
-            .from("production_template_equipment")
-            .select("template_id, role, equipment_name, equipment_hours, equipment_quantity"),
-          supabase
-            .from("production_template_usage_counts")
-            .select("template_id, usage_count, last_assigned_at"),
-          loadProductionProvenanceLookup(supabase),
+        const [productionMetadata, taxonomyCategoriesResult, taxonomySubcategoriesResult, taxonomyItemGroupsResult] = await Promise.all([
+          loadPricingLibraryProductionMetadata(supabase),
           supabase
             .from("pricing_taxonomy_categories")
             .select("id, estimate_type, name, normalized_name, archived, created_at, updated_at"),
@@ -732,63 +458,13 @@ export default function PricingLibraryPage() {
             .select("id, subcategory_id, name, normalized_name, archived, created_at, updated_at"),
         ]);
 
-        setProductionProvenanceLookup(provenanceLookup);
-
-        if (summaryResult.error) {
-          setProductionSummaryError(summaryResult.error.message);
-          setProductionSummary(null);
-        } else {
-          setProductionSummary(toProductionSummaryRow(summaryResult.data));
-        }
-
-        if (!templateResult.error) {
-          const usageMap = new Map<string, number>();
-          if (!usageResult.error) {
-            (usageResult.data ?? []).forEach((row) => {
-              const typed = row as { template_id: string; usage_count: number | null };
-              usageMap.set(typed.template_id, Number(typed.usage_count || 0));
-            });
-          }
-
-          setProductionTemplates(((templateResult.data ?? []) as ProductionTemplateSummaryRow[]).map((template) => ({
-            ...template,
-            usage_count: usageMap.get(template.id) ?? 0,
-          })));
-        }
-
-        if (assignmentResult.error) {
-          setProductionAssignments({});
-        } else {
-          const nextAssignments: Record<string, ProductionAssignmentRow> = {};
-          (assignmentResult.data ?? []).forEach((row) => {
-            const typed = row as ProductionAssignmentRow;
-            nextAssignments[typed.pricing_library_item_id] = typed;
-          });
-          setProductionAssignments(nextAssignments);
-        }
-
-        if (profileResult.error) {
-          setProductionProfiles({});
-        } else {
-          const nextProfiles: Record<string, ProductionCustomProfileRow> = {};
-          (profileResult.data ?? []).forEach((row) => {
-            const typed = row as ProductionCustomProfileRow;
-            nextProfiles[typed.pricing_library_item_id] = typed;
-          });
-          setProductionProfiles(nextProfiles);
-        }
-
-        if (equipmentResult.error) {
-          setProductionTemplateEquipment({});
-        } else {
-          const nextEquipment: Record<string, ProductionTemplateEquipmentSummaryRow[]> = {};
-          (equipmentResult.data ?? []).forEach((row) => {
-            const typed = row as ProductionTemplateEquipmentSummaryRow;
-            if (!nextEquipment[typed.template_id]) nextEquipment[typed.template_id] = [];
-            nextEquipment[typed.template_id].push(typed);
-          });
-          setProductionTemplateEquipment(nextEquipment);
-        }
+        setProductionProvenanceLookup(productionMetadata.productionProvenanceLookup);
+        setProductionSummary(productionMetadata.productionSummary);
+        setProductionSummaryError(productionMetadata.productionSummaryError);
+        setProductionTemplates(productionMetadata.productionTemplates);
+        setProductionAssignments(productionMetadata.productionAssignments);
+        setProductionProfiles(productionMetadata.productionProfiles);
+        setProductionTemplateEquipment(productionMetadata.productionTemplateEquipment);
 
         setTaxonomyCategories(taxonomyCategoriesResult.error ? [] : (taxonomyCategoriesResult.data ?? []) as PricingTaxonomyCategoryRow[]);
         setTaxonomySubcategories(taxonomySubcategoriesResult.error ? [] : (taxonomySubcategoriesResult.data ?? []) as PricingTaxonomySubcategoryRow[]);
@@ -859,7 +535,7 @@ export default function PricingLibraryPage() {
       try {
         const result = await searchPricingLibraryEnterprise({
           query: debouncedSearchTerm,
-          estimateType: filterState.estimateTypeFilter === ALL_ITEMS_FILTER ? null : filterState.estimateTypeFilter,
+          estimateType: null,
           categoryId: enterpriseFilters.categoryId || null,
           subcategoryId: enterpriseFilters.subcategoryId || null,
           itemGroupId: enterpriseFilters.itemGroupId || null,
@@ -883,6 +559,7 @@ export default function PricingLibraryPage() {
           setItems([]);
           setTaxonomyAssignments([]);
           setTotalSearchCount(0);
+          setCountUnavailable(false);
           return;
         }
 
@@ -896,7 +573,16 @@ export default function PricingLibraryPage() {
         const mapped = rows.map(mapEnterpriseRowToPricingRow);
 
         setItems(mapped);
-        setTotalSearchCount(Number(rows[0]?.total_count ?? 0));
+        const reportedTotal = rows[0]?.total_count;
+        if (typeof reportedTotal === "number" && Number.isFinite(reportedTotal)) {
+          setTotalSearchCount(Math.max(0, Math.trunc(reportedTotal)));
+          setCountUnavailable(false);
+        } else {
+          const offset = (enterpriseFilters.page - 1) * enterpriseFilters.pageSize;
+          const minimumTotal = offset + rows.length + (rows.length === enterpriseFilters.pageSize ? 1 : 0);
+          setTotalSearchCount((current) => Math.max(current, minimumTotal));
+          setCountUnavailable(true);
+        }
         setTaxonomyAssignments(rows
           .filter((row) => Boolean(row.taxonomy_item_group_id))
           .map((row) => ({
@@ -912,6 +598,7 @@ export default function PricingLibraryPage() {
         setItems([]);
         setTaxonomyAssignments([]);
         setTotalSearchCount(0);
+        setCountUnavailable(false);
       } finally {
         if (!cancelled) {
           setSearchLoading(false);
@@ -926,8 +613,8 @@ export default function PricingLibraryPage() {
     };
   }, [
     loading,
+    importRefreshTick,
     debouncedSearchTerm,
-    filterState.estimateTypeFilter,
     filterState.statusFilter,
     activeCard,
     productionFilter,
@@ -1026,9 +713,23 @@ export default function PricingLibraryPage() {
       };
     }
 
+    function resolveDirectPath(item: PricingLibraryRow) {
+      const groupName = String(item.item_group || "").trim();
+      if (!groupName) return null;
+      const categoryName = String(item.category || "").trim();
+      const subcategoryName = String(item.subcategory || "").trim();
+      const path = [categoryName, subcategoryName, groupName].filter(Boolean).join(" / ");
+      const key = normalizeItemKey(path || groupName);
+      return {
+        groupId: `direct:${key}`,
+        groupName,
+        path: path || groupName,
+      };
+    }
+
     scopedItems.forEach((item) => {
       const taxonomyAssignment = taxonomyAssignmentByItemId.get(item.id);
-      const taxonomyPath = resolveTaxonomyPath(taxonomyAssignment?.item_group_id);
+      const taxonomyPath = resolveTaxonomyPath(taxonomyAssignment?.item_group_id) || resolveDirectPath(item);
       const legacyLabel = String(item.service || "").trim() || "Untitled item";
       const legacyKey = normalizeItemKey(item.service);
       const itemKey = taxonomyPath ? `tax:${taxonomyPath.groupId}` : `legacy:${legacyKey}`;
@@ -1113,15 +814,8 @@ export default function PricingLibraryPage() {
   }, []);
 
   const categoryFilterOptions = useMemo(() => {
-    const selectedEstimateType = filterState.estimateTypeFilter === ALL_ITEMS_FILTER ? null : filterState.estimateTypeFilter;
-    return taxonomyCategories
-      .filter((entry) => !entry.archived)
-      .filter((entry) => {
-        if (!selectedEstimateType) return true;
-        return !entry.estimate_type || entry.estimate_type === selectedEstimateType;
-      })
-      .sort((left, right) => compareAlphabeticalDisplayValues(left.name, right.name));
-  }, [filterState.estimateTypeFilter, taxonomyCategories]);
+    return buildCategoryFilterOptions(taxonomyCategories, null);
+  }, [taxonomyCategories]);
 
   const subcategoryFilterOptions = useMemo(() => {
     if (!enterpriseFilters.categoryId) return [];
@@ -1136,6 +830,54 @@ export default function PricingLibraryPage() {
       .filter((entry) => !entry.archived && entry.subcategory_id === enterpriseFilters.subcategoryId)
       .sort((left, right) => compareAlphabeticalDisplayValues(left.name, right.name));
   }, [enterpriseFilters.subcategoryId, taxonomyItemGroups]);
+
+  const validCategoryIds = useMemo(
+    () => new Set(categoryFilterOptions.map((entry) => entry.id)),
+    [categoryFilterOptions],
+  );
+  const validSubcategoryIds = useMemo(
+    () => new Set(subcategoryFilterOptions.map((entry) => entry.id)),
+    [subcategoryFilterOptions],
+  );
+  const validItemGroupIds = useMemo(
+    () => new Set(itemGroupFilterOptions.map((entry) => entry.id)),
+    [itemGroupFilterOptions],
+  );
+
+  useEffect(() => {
+    const next = sanitizeFilterHierarchy(
+      {
+        categoryId: enterpriseFilters.categoryId,
+        subcategoryId: enterpriseFilters.subcategoryId,
+        itemGroupId: enterpriseFilters.itemGroupId,
+      },
+      validCategoryIds,
+      validSubcategoryIds,
+      validItemGroupIds,
+    );
+
+    if (
+      next.categoryId !== enterpriseFilters.categoryId
+      || next.subcategoryId !== enterpriseFilters.subcategoryId
+      || next.itemGroupId !== enterpriseFilters.itemGroupId
+    ) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hierarchy state must stay aligned with available options as taxonomy scope changes.
+      setEnterpriseFilters((current) => ({
+        ...current,
+        categoryId: next.categoryId,
+        subcategoryId: next.subcategoryId,
+        itemGroupId: next.itemGroupId,
+        page: 1,
+      }));
+    }
+  }, [
+    validCategoryIds,
+    validSubcategoryIds,
+    validItemGroupIds,
+    enterpriseFilters.categoryId,
+    enterpriseFilters.subcategoryId,
+    enterpriseFilters.itemGroupId,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(totalSearchCount / Math.max(1, enterpriseFilters.pageSize)));
 
@@ -1801,246 +1543,8 @@ export default function PricingLibraryPage() {
     setEditMessage("");
   }
 
-  function closeProductionEditor() {
-    setProductionEditorOpen(false);
-    setSelectedProductionItem(null);
-    setProductionEditorDraft(null);
-    setProductionEditorMessage("");
-    setProductionTemplateSearch("");
-    setProductionTemplateCategoryFilter("all");
-  }
-
-  function hasUnsavedProductionChanges() {
-    if (!selectedProductionItem || !productionEditorDraft) return false;
-
-    const assignment = productionAssignments[selectedProductionItem.id];
-    const profile = productionProfiles[selectedProductionItem.id];
-    const currentMode = assignment?.profile_mode || (profile ? "custom" : "none");
-    const currentTemplateId = assignment?.production_template_id || "";
-
-    return (
-      productionEditorDraft.mode !== currentMode ||
-      productionEditorDraft.productionTemplateId !== currentTemplateId ||
-      productionEditorDraft.profileName !== String(profile?.profile_name || selectedProductionItem.service || "") ||
-      productionEditorDraft.crewSize !== String(profile?.crew_size ?? 1) ||
-      productionEditorDraft.productionQuantity !== String(profile?.production_quantity ?? 1) ||
-      productionEditorDraft.productionUnit !== String(profile?.production_unit || selectedProductionItem.unit || "each") ||
-      productionEditorDraft.estimatedLaborHours !== String(profile?.estimated_labor_hours ?? Number(selectedProductionItem.labor_hours_per_unit || 0)) ||
-      productionEditorDraft.setupTimeMinutes !== String(profile?.setup_time_minutes ?? 0) ||
-      productionEditorDraft.cleanupTimeMinutes !== String(profile?.cleanup_time_minutes ?? 0) ||
-      productionEditorDraft.difficulty !== String(profile?.difficulty ?? 1) ||
-      productionEditorDraft.wasteFactorPercent !== String(profile?.waste_factor_percent ?? 0) ||
-      productionEditorDraft.materialYield !== String(profile?.material_yield ?? 1) ||
-      productionEditorDraft.packagingUnit !== String(profile?.packaging_unit || "") ||
-      productionEditorDraft.season !== String(profile?.season || "") ||
-      productionEditorDraft.weatherSensitive !== Boolean(profile?.weather_sensitive) ||
-      productionEditorDraft.workEnvironment !== String(profile?.work_environment || "Outdoor") ||
-      productionEditorDraft.notes !== String(profile?.notes || "") ||
-      productionEditorDraft.primaryEquipment !== String(productionTemplateEquipment[currentTemplateId]?.find((entry) => entry.role === "primary")?.equipment_name || "") ||
-      productionEditorDraft.secondaryEquipment !== String(productionTemplateEquipment[currentTemplateId]?.find((entry) => entry.role === "secondary")?.equipment_name || "") ||
-      productionEditorDraft.equipmentQuantity !== String(productionTemplateEquipment[currentTemplateId]?.[0]?.equipment_quantity || 1) ||
-      productionEditorDraft.equipmentHours !== String(productionTemplateEquipment[currentTemplateId]?.[0]?.equipment_hours || 0) ||
-      productionEditorDraft.productionReviewStatus !== String(profile?.production_review_status || "needs_review")
-    );
-  }
-
-  function requestCloseProductionEditor() {
-    if (hasUnsavedProductionChanges()) {
-      const confirmed = window.confirm("You have unsaved production changes. Close anyway?");
-      if (!confirmed) return;
-    }
-
-    closeProductionEditor();
-  }
-
-  function buildProductionEditorDraft(item: PricingLibraryRow): ProductionEditorDraft {
-    const assignment = productionAssignments[item.id];
-    const profile = productionProfiles[item.id];
-    const mode = assignment?.profile_mode || (profile ? "custom" : "none");
-
-    return {
-      itemId: item.id,
-      mode,
-      productionTemplateId: assignment?.production_template_id || "",
-      profileName: profile?.profile_name || String(item.service || ""),
-      crewSize: String(profile?.crew_size ?? 1),
-      productionQuantity: String(profile?.production_quantity ?? 1),
-      productionUnit: profile?.production_unit || String(item.unit || "each"),
-      estimatedLaborHours: String(profile?.estimated_labor_hours ?? Number(item.labor_hours_per_unit || 0)),
-      setupTimeMinutes: String(profile?.setup_time_minutes ?? 0),
-      cleanupTimeMinutes: String(profile?.cleanup_time_minutes ?? 0),
-      difficulty: String(profile?.difficulty ?? 1),
-      wasteFactorPercent: String(profile?.waste_factor_percent ?? 0),
-      materialYield: String(profile?.material_yield ?? 1),
-      packagingUnit: profile?.packaging_unit || "",
-      season: profile?.season || "",
-      weatherSensitive: Boolean(profile?.weather_sensitive),
-      workEnvironment: profile?.work_environment || "Outdoor",
-      notes: profile?.notes || "",
-      primaryEquipment: productionTemplateEquipment[assignment?.production_template_id || ""]?.find((entry) => entry.role === "primary")?.equipment_name || "",
-      secondaryEquipment: "",
-      equipmentQuantity: "1",
-      equipmentHours: "0",
-      productionReviewStatus: profile?.production_review_status || "needs_review",
-    };
-  }
-
-  function beginProductionEdit(item: PricingLibraryRow) {
-    const nextDraft = buildProductionEditorDraft(item);
-
-    setSelectedProductionItem(item);
-    setProductionEditorDraft(nextDraft);
-    setProductionEditorOpen(true);
-    setProductionEditorMessage("");
-  }
-
-  async function saveProductionEditorDraft(options?: { closeAfterSave?: boolean }) {
-    if (!productionEditorDraft || productionEditorBusy) return;
-
-    setProductionEditorBusy(true);
-    setProductionEditorMessage("");
-
-    try {
-      if (productionEditorDraft.mode === "none") {
-        const { error: clearError } = await supabase
-          .from("pricing_library_production_assignments")
-          .upsert({
-            pricing_library_item_id: productionEditorDraft.itemId,
-            profile_mode: "none",
-            production_template_id: null,
-            updated_by: null,
-            updated_at: new Date().toISOString(),
-          }, { onConflict: "pricing_library_item_id" });
-
-        if (clearError) throw clearError;
-
-        setProductionAssignments((current) => {
-          const next = { ...current };
-          next[productionEditorDraft.itemId] = {
-            pricing_library_item_id: productionEditorDraft.itemId,
-            profile_mode: "none",
-            production_template_id: null,
-          };
-          return next;
-        });
-        setProductionEditorMessage("No Production saved.");
-        await refreshProductionMetadata();
-        if (options?.closeAfterSave) closeProductionEditor();
-        return;
-      }
-
-      if (productionEditorDraft.mode === "template") {
-        if (!productionEditorDraft.productionTemplateId) {
-          throw new Error("Select a production template.");
-        }
-
-        const { error: templateError } = await supabase.rpc("assign_pricing_item_production_template", {
-          p_pricing_library_item_id: productionEditorDraft.itemId,
-          p_production_template_id: productionEditorDraft.productionTemplateId,
-          p_replace_custom_profile: true,
-        });
-
-        if (templateError) throw templateError;
-
-        setProductionAssignments((current) => ({
-          ...current,
-          [productionEditorDraft.itemId]: {
-            pricing_library_item_id: productionEditorDraft.itemId,
-            profile_mode: "template",
-            production_template_id: productionEditorDraft.productionTemplateId,
-          },
-        }));
-        setProductionProfiles((current) => {
-          const next = { ...current };
-          delete next[productionEditorDraft.itemId];
-          return next;
-        });
-        setProductionEditorMessage("Template assigned.");
-        await refreshProductionMetadata();
-        if (options?.closeAfterSave) closeProductionEditor();
-        return;
-      }
-
-      const { error: profileError } = await supabase.rpc("assign_pricing_item_custom_production_profile", {
-        p_pricing_library_item_id: productionEditorDraft.itemId,
-        p_template_source_id: productionEditorDraft.productionTemplateId || undefined,
-        p_profile_name: productionEditorDraft.profileName,
-        p_crew_size: Number(productionEditorDraft.crewSize || 1),
-        p_production_quantity: Number(productionEditorDraft.productionQuantity || 1),
-        p_production_unit: productionEditorDraft.productionUnit,
-        p_estimated_labor_hours: Number(productionEditorDraft.estimatedLaborHours || 0),
-        p_setup_time_minutes: Number(productionEditorDraft.setupTimeMinutes || 0),
-        p_cleanup_time_minutes: Number(productionEditorDraft.cleanupTimeMinutes || 0),
-        p_difficulty: Number(productionEditorDraft.difficulty || 1),
-        p_waste_factor_percent: Number(productionEditorDraft.wasteFactorPercent || 0),
-        p_material_yield: Number(productionEditorDraft.materialYield || 1),
-        p_packaging_unit: productionEditorDraft.packagingUnit,
-        p_season: productionEditorDraft.season,
-        p_weather_sensitive: productionEditorDraft.weatherSensitive,
-        p_work_environment: productionEditorDraft.workEnvironment,
-        p_notes: productionEditorDraft.notes,
-        p_primary_equipment: productionEditorDraft.primaryEquipment,
-        p_secondary_equipment: productionEditorDraft.secondaryEquipment,
-        p_equipment_quantity: Number(productionEditorDraft.equipmentQuantity || 1),
-        p_equipment_hours: Number(productionEditorDraft.equipmentHours || 0),
-        p_production_review_status: productionEditorDraft.productionReviewStatus,
-      });
-
-      if (profileError) throw profileError;
-
-      const selectedTemplate = productionEditorDraft.productionTemplateId
-        ? productionTemplates.find((entry) => entry.id === productionEditorDraft.productionTemplateId)
-        : null;
-      const defaultProvenance = getDefaultProductionProvenance(productionProvenanceLookup);
-      const nextSourceId = selectedTemplate?.source_id || defaultProvenance.sourceId;
-      const nextSourceVersionId = selectedTemplate?.source_version_id || defaultProvenance.sourceVersionId;
-      const nextSourceReference = selectedTemplate?.source_reference || null;
-
-      setProductionAssignments((current) => ({
-        ...current,
-        [productionEditorDraft.itemId]: {
-          pricing_library_item_id: productionEditorDraft.itemId,
-          profile_mode: "custom",
-          production_template_id: productionEditorDraft.productionTemplateId || null,
-        },
-      }));
-      setProductionProfiles((current) => ({
-        ...current,
-        [productionEditorDraft.itemId]: {
-          pricing_library_item_id: productionEditorDraft.itemId,
-          template_source_id: productionEditorDraft.productionTemplateId || null,
-          profile_name: productionEditorDraft.profileName,
-          crew_size: Number(productionEditorDraft.crewSize || 1),
-          production_quantity: Number(productionEditorDraft.productionQuantity || 1),
-          production_unit: productionEditorDraft.productionUnit,
-          estimated_labor_hours: Number(productionEditorDraft.estimatedLaborHours || 0),
-          setup_time_minutes: Number(productionEditorDraft.setupTimeMinutes || 0),
-          cleanup_time_minutes: Number(productionEditorDraft.cleanupTimeMinutes || 0),
-          difficulty: Number(productionEditorDraft.difficulty || 1),
-          waste_factor_percent: Number(productionEditorDraft.wasteFactorPercent || 0),
-          material_yield: Number(productionEditorDraft.materialYield || 1),
-          packaging_unit: productionEditorDraft.packagingUnit || null,
-          season: productionEditorDraft.season || null,
-          weather_sensitive: productionEditorDraft.weatherSensitive,
-          work_environment: productionEditorDraft.workEnvironment,
-          notes: productionEditorDraft.notes || null,
-          production_review_status: productionEditorDraft.productionReviewStatus,
-          production_reviewed_at: productionEditorDraft.productionReviewStatus === "approved" ? new Date().toISOString() : null,
-          source_id: nextSourceId,
-          source_version_id: nextSourceVersionId,
-          source_reference: nextSourceReference,
-          updated_at: new Date().toISOString(),
-        },
-      }));
-      setProductionEditorMessage("Custom profile saved.");
-      await refreshProductionMetadata();
-      if (options?.closeAfterSave) closeProductionEditor();
-    } catch (productionError) {
-      const message = productionError instanceof Error ? productionError.message : "Unknown production update error.";
-      setProductionEditorMessage(message);
-    } finally {
-      setProductionEditorBusy(false);
-    }
+  function openProductionEditor(item: PricingLibraryRow) {
+    setProductionDrawerItem(item);
   }
 
   async function saveEditDraft() {
@@ -2126,27 +1630,6 @@ export default function PricingLibraryPage() {
         <span className="text-sm text-slate-400">☆</span>
       </div>
 
-      <nav aria-label="Division navigation" className="overflow-x-auto border-b border-slate-200">
-        <div className="flex min-w-max items-center gap-1">
-          {divisionTabs.map((tab) => {
-            const active = filterState.estimateTypeFilter === tab.value && !(tab.label === "Equipment" && filterState.estimateTypeFilter === ALL_ITEMS_FILTER);
-            return (
-              <button
-                key={tab.label}
-                type="button"
-                onClick={() => {
-                  setFilterState((current) => ({ ...current, estimateTypeFilter: tab.value }));
-                  setEnterpriseFilters((current) => ({ ...current, page: 1 }));
-                }}
-                className={`rounded-t-sm px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${active ? "border-b-2 border-emerald-700 text-emerald-800" : "text-slate-600 hover:text-slate-900"}`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
       <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-[18rem] flex-1">
@@ -2209,7 +1692,6 @@ export default function PricingLibraryPage() {
             <div className="flex items-center gap-2">
               <p className="text-[11px] font-semibold text-slate-800">Filters</p>
               <span className="rounded-full bg-emerald-100/60 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">{[
-                filterState.estimateTypeFilter !== ALL_ITEMS_FILTER,
                 filterState.statusFilter !== "all",
                 enterpriseFilters.categoryId,
                 enterpriseFilters.subcategoryId,
@@ -2232,27 +1714,6 @@ export default function PricingLibraryPage() {
 
           {showAdvancedFilters ? <div className="grid gap-1.5 border-t border-slate-200 bg-white p-2 md:grid-cols-3 xl:grid-cols-4">
             <div className="space-y-1">
-              <label className="block text-[9px] font-semibold uppercase tracking-wide text-slate-600">Estimate Type</label>
-              <select
-                aria-label="Estimate Type"
-                value={filterState.estimateTypeFilter}
-                data-testid="pricing-library-estimate-type-filter"
-                onChange={(event) => {
-                  setFilterState((current) => ({
-                    ...current,
-                    estimateTypeFilter: (event.target.value || ALL_ITEMS_FILTER) as EstimateTypeFilter,
-                  }));
-                  setEnterpriseFilters((current) => ({ ...current, page: 1 }));
-                }}
-                className="h-7 w-full rounded-md border border-slate-300 px-2 py-1 text-[11px]"
-              >
-                {estimateTypeViewOptions.map((typeOption) => (
-                  <option key={typeOption} value={typeOption}>{estimateTypeFilterLabel(typeOption)}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
               <label className="block text-[9px] font-semibold uppercase tracking-wide text-slate-600">Category</label>
               <select
                 aria-label="Category"
@@ -2271,7 +1732,7 @@ export default function PricingLibraryPage() {
               >
                 <option value="">All Categories</option>
                 {categoryFilterOptions.map((entry) => (
-                  <option key={entry.id} value={entry.id}>{entry.name}</option>
+                  <option key={entry.id} value={entry.id}>{entry.label}</option>
                 ))}
               </select>
             </div>
@@ -2435,70 +1896,33 @@ export default function PricingLibraryPage() {
           </div> : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">{estimateTypeFilterLabel(filterState.estimateTypeFilter)}</span>
-          {enterpriseFilters.categoryId ? <span className="rounded-full bg-emerald-50/60 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">Category</span> : null}
-          {enterpriseFilters.subcategoryId ? <span className="rounded-full bg-emerald-50/60 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">Subcategory</span> : null}
-          {enterpriseFilters.itemGroupId ? <span className="rounded-full bg-emerald-50/60 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">Item Group</span> : null}
-          {enterpriseFilters.unassignedOnly ? <span className="rounded-full bg-amber-50/70 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700">Legacy Unassigned</span> : null}
-          {enterpriseFilters.favoriteFilter !== "all" ? <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">{enterpriseFilters.favoriteFilter}</span> : null}
-          {productionFilter !== "all" ? <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">Production: {productionFilter}</span> : null}
-        </div>
+        <PricingLibraryFilterChips
+          hasCategory={Boolean(enterpriseFilters.categoryId)}
+          hasSubcategory={Boolean(enterpriseFilters.subcategoryId)}
+          hasItemGroup={Boolean(enterpriseFilters.itemGroupId)}
+          unassignedOnly={enterpriseFilters.unassignedOnly}
+          favoriteFilter={enterpriseFilters.favoriteFilter}
+          productionFilter={productionFilter}
+        />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5">
-          <p className="text-[11px] text-slate-700">
-            {searchLoading ? "Searching..." : `${visibleRows.length.toLocaleString()} of ${totalSearchCount.toLocaleString()} items found`}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-600">Sort by</span>
-            <select
-              aria-label="Sort Field"
-              value={enterpriseFilters.sortBy}
-              onChange={(event) => setEnterpriseFilters((current) => ({
-                ...current,
-                sortBy: event.target.value as PricingLibraryEnterpriseSortBy,
-                page: 1,
-              }))}
-              className="h-6 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
-            >
-              <option value="item_code">Item Code</option>
-              <option value="service">Item / Service</option>
-              <option value="description">Description</option>
-              <option value="specification">Size / Specification</option>
-              <option value="supplier">Supplier</option>
-              <option value="updated_at">Updated</option>
-              <option value="usage_count">Usage</option>
-            </select>
-            <select
-              aria-label="Sort Direction"
-              value={enterpriseFilters.sortDir}
-              onChange={(event) => setEnterpriseFilters((current) => ({
-                ...current,
-                sortDir: event.target.value as "asc" | "desc",
-                page: 1,
-              }))}
-              className="h-6 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
-            >
-              <option value="asc">A-Z</option>
-              <option value="desc">Z-A</option>
-            </select>
-            <span className="text-slate-600">Page Size</span>
-            <select
-              value={enterpriseFilters.pageSize}
-              onChange={(event) => setEnterpriseFilters((current) => ({
-                ...current,
-                pageSize: Number(event.target.value || 25),
-                page: 1,
-              }))}
-              className="h-6 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
-            >
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
-              <option value={200}>200</option>
-            </select>
-          </div>
-        </div>
+        <PricingLibraryResultsToolbar
+          searchLoading={searchLoading}
+          countUnavailable={countUnavailable}
+          visibleCount={visibleRows.length}
+          totalSearchCount={totalSearchCount}
+          sortBy={enterpriseFilters.sortBy}
+          sortDir={enterpriseFilters.sortDir}
+          onSortByChange={(nextSortBy) => setEnterpriseFilters((current) => ({
+            ...current,
+            sortBy: nextSortBy,
+            page: 1,
+          }))}
+          onSortDirChange={(nextSortDir) => setEnterpriseFilters((current) => ({
+            ...current,
+            sortDir: nextSortDir,
+            page: 1,
+          }))}
+        />
 
         {groupActionMessage ? <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-1.5 text-[11px] text-emerald-800">{groupActionMessage}</div> : null}
 
@@ -2564,7 +1988,7 @@ export default function PricingLibraryPage() {
                         <summary className="cursor-pointer list-none rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">...</summary>
                         <div className="absolute right-0 z-20 mt-1 w-48 rounded-md border border-slate-200 bg-white p-1 shadow-sm">
                           <button type="button" onClick={() => openItemGroupForRow(row)} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100">Open Item Editor</button>
-                          <button type="button" onClick={() => beginProductionEdit(row)} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100">Production Assignment ({mode})</button>
+                          <button type="button" onClick={() => openProductionEditor(row)} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100">Production Assignment ({mode})</button>
                           <button type="button" onClick={() => openEditGroupForRow(row)} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100">Manage Group</button>
                           <button type="button" onClick={() => void activateRow(row)} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100">Set Active</button>
                           <button type="button" onClick={() => void updateRowStatus(row, "Inactive")} className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100">Set Inactive</button>
@@ -2776,7 +2200,7 @@ export default function PricingLibraryPage() {
                           onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            beginProductionEdit(row);
+                            openProductionEditor(row);
                           }}
                           className="rounded border border-blue-300 px-2.5 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-50"
                         >
@@ -2809,191 +2233,17 @@ export default function PricingLibraryPage() {
               </div>
             </div> : null}
 
-            {productionEditorOpen && productionEditorDraft ? <>
-              <div
-                className="fixed inset-0 z-40 bg-slate-950/45"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  requestCloseProductionEditor();
-                }}
-                aria-hidden="true"
-              />
-              <div
-                ref={productionDrawerPanelRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="production-drawer-title"
-                data-testid="production-drawer"
-                className="fixed inset-y-0 right-0 z-50 w-full max-w-[42rem] overflow-y-auto border-l border-slate-200 bg-white shadow-2xl outline-none"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    requestCloseProductionEditor();
-                  }
-                }}
-                tabIndex={-1}
-              >
-                <div className="flex h-full flex-col">
-                  <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Production Drawer</p>
-                      <h4 id="production-drawer-title" className="mt-1 text-lg font-semibold text-slate-900">{selectedProductionItem?.service || "Untitled item"}</h4>
-                      <p className="mt-1 text-sm text-slate-600">{selectedProductionItem?.item_code || "No item code"} · {selectedProductionItem?.description || "No description"}</p>
-                      <p className="mt-1 text-xs text-slate-500">Assignment mode: {productionEditorDraft.mode === "none" ? "No Production" : productionEditorDraft.mode === "template" ? "Production Template" : "Custom Production Profile"}</p>
-                    </div>
-                    <button
-                      ref={productionDrawerCloseRef}
-                      type="button"
-                      onClick={requestCloseProductionEditor}
-                      aria-label="Close production drawer"
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100"
-                    >
-                      X
-                    </button>
-                  </div>
-
-                  <div className="flex-1 space-y-5 px-5 py-5">
-                    <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-2">
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Item Code</p>
-                        <p className="mt-1 text-sm font-semibold text-slate-900">{selectedProductionItem?.item_code || "-"}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Production Review</p>
-                        <p className="mt-1 text-sm font-semibold text-slate-900">{productionEditorDraft.productionReviewStatus}</p>
-                      </div>
-                      <div className="md:col-span-2">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Current Assignment</p>
-                        <p className="mt-1 text-sm text-slate-700">{getProductionStatusLabel(selectedProductionItem || undefined as never)}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" data-testid="production-mode-none" onClick={() => setProductionEditorDraft((current) => current ? { ...current, mode: "none" } : current)} className={`rounded-lg px-3 py-2 text-sm font-semibold ${productionEditorDraft.mode === "none" ? "bg-slate-900 text-white" : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"}`}>No Production</button>
-                      <button type="button" data-testid="production-mode-template" onClick={() => setProductionEditorDraft((current) => current ? { ...current, mode: "template" } : current)} className={`rounded-lg px-3 py-2 text-sm font-semibold ${productionEditorDraft.mode === "template" ? "bg-blue-700 text-white" : "border border-blue-300 bg-white text-blue-800 hover:bg-blue-50"}`}>Production Template</button>
-                      <button type="button" data-testid="production-mode-custom" onClick={() => setProductionEditorDraft((current) => current ? { ...current, mode: "custom" } : current)} className={`rounded-lg px-3 py-2 text-sm font-semibold ${productionEditorDraft.mode === "custom" ? "bg-violet-700 text-white" : "border border-violet-300 bg-white text-violet-800 hover:bg-violet-50"}`}>Custom Production Profile</button>
-                    </div>
-
-                    {productionEditorDraft.mode === "none" ? <div data-testid="production-none-message" className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-                      This item will not use automatic production calculations.
-                    </div> : null}
-
-                    {productionEditorDraft.mode === "template" ? <div className="space-y-4 rounded-2xl border border-blue-200 bg-blue-50 p-4">
-                      <div className="grid gap-3 md:grid-cols-2">
-                        <label className="space-y-1">
-                          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Search Templates</span>
-                          <input
-                            type="search"
-                            value={productionTemplateSearch}
-                            onChange={(event) => setProductionTemplateSearch(event.target.value)}
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                            placeholder="Search by template name or category"
-                          />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Category</span>
-                          <select value={productionTemplateCategoryFilter} onChange={(event) => setProductionTemplateCategoryFilter(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2">
-                            <option value="all">All Categories</option>
-                            {Array.from(new Set(productionTemplates.map((template) => template.category))).sort().map((category) => <option key={category} value={category}>{category}</option>)}
-                          </select>
-                        </label>
-                      </div>
-
-                      <label className="space-y-1">
-                        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Template</span>
-                        <select value={productionEditorDraft.productionTemplateId} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, productionTemplateId: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2">
-                          <option value="">No template</option>
-                          {productionTemplates.filter((template) => {
-                            const search = productionTemplateSearch.trim().toLowerCase();
-                            const matchesSearch = !search || template.name.toLowerCase().includes(search) || template.category.toLowerCase().includes(search);
-                            const matchesCategory = productionTemplateCategoryFilter === "all" || template.category === productionTemplateCategoryFilter;
-                            return matchesSearch && matchesCategory;
-                          }).map((template) => <option key={template.id} value={template.id}>{template.name} · {template.category}</option>)}
-                        </select>
-                      </label>
-
-                      {productionEditorDraft.productionTemplateId ? (() => {
-                        const template = productionTemplates.find((entry) => entry.id === productionEditorDraft.productionTemplateId);
-                        if (!template) return null;
-                        const provenance = getTemplateProvenance(template.id);
-                        return <div className="rounded-xl border border-blue-200 bg-white p-4 text-sm text-slate-700">
-                          <p className="font-semibold text-slate-900">{template.name}</p>
-                          <p className="mt-1 text-xs text-slate-500">{template.category} · {template.crew_size} crew · {template.production_quantity} {template.production_unit}</p>
-                          <p className="mt-2 text-xs text-slate-600">Setup {template.setup_time_minutes} min · Cleanup {template.cleanup_time_minutes} min · Used by {getProductionTemplateUsageCount(template.id)} items</p>
-                          <p className="mt-2 text-xs text-slate-600">Review status: {template.production_review_status}</p>
-                          <div className="mt-3 grid gap-2 rounded-lg border border-blue-100 bg-blue-50 p-3 md:grid-cols-2">
-                            <div>
-                              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Source</p>
-                              <p data-testid="production-source-name" className="mt-1 text-sm font-semibold text-slate-900">{provenance.sourceName}</p>
-                            </div>
-                            <div>
-                              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Version</p>
-                              <p data-testid="production-source-version" className="mt-1 text-sm font-semibold text-slate-900">{provenance.versionName}</p>
-                            </div>
-                            {provenance.reference ? <div className="md:col-span-2">
-                              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Reference</p>
-                              <p data-testid="production-source-reference" className="mt-1 text-sm text-slate-700">{provenance.reference}</p>
-                            </div> : null}
-                          </div>
-                        </div>;
-                      })() : null}
-
-                    </div> : null}
-
-                    {productionEditorDraft.mode === "custom" ? <div className="space-y-4 rounded-2xl border border-violet-200 bg-violet-50 p-4">
-                      {(() => {
-                        const provenance = getCustomProfileProvenance(selectedProductionItem?.id || null);
-                        return <div className="grid gap-2 rounded-lg border border-violet-100 bg-white p-3 md:grid-cols-2">
-                          <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Source</p>
-                            <p data-testid="production-source-name" className="mt-1 text-sm font-semibold text-slate-900">{provenance.sourceName}</p>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Version</p>
-                            <p data-testid="production-source-version" className="mt-1 text-sm font-semibold text-slate-900">{provenance.versionName}</p>
-                          </div>
-                          {provenance.reference ? <div className="md:col-span-2">
-                            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Reference</p>
-                            <p data-testid="production-source-reference" className="mt-1 text-sm text-slate-700">{provenance.reference}</p>
-                          </div> : null}
-                        </div>;
-                      })()}
-
-                      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Profile Name</span><input value={productionEditorDraft.profileName} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, profileName: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Crew Size</span><input type="number" min="0" step="1" value={productionEditorDraft.crewSize} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, crewSize: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Production Quantity</span><input type="number" min="0" step="0.01" value={productionEditorDraft.productionQuantity} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, productionQuantity: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Production Unit</span><input value={productionEditorDraft.productionUnit} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, productionUnit: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Estimated Labor Hours</span><input type="number" min="0" step="0.01" value={productionEditorDraft.estimatedLaborHours} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, estimatedLaborHours: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Setup Minutes</span><input type="number" min="0" step="1" value={productionEditorDraft.setupTimeMinutes} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, setupTimeMinutes: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Cleanup Minutes</span><input type="number" min="0" step="1" value={productionEditorDraft.cleanupTimeMinutes} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, cleanupTimeMinutes: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Difficulty</span><input type="number" min="0" step="0.01" value={productionEditorDraft.difficulty} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, difficulty: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Waste Factor %</span><input type="number" min="0" step="0.01" value={productionEditorDraft.wasteFactorPercent} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, wasteFactorPercent: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Material Yield</span><input type="number" min="0" step="0.0001" value={productionEditorDraft.materialYield} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, materialYield: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Packaging Unit</span><input value={productionEditorDraft.packagingUnit} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, packagingUnit: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Season</span><input value={productionEditorDraft.season} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, season: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Work Environment</span><select value={productionEditorDraft.workEnvironment} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, workEnvironment: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2"><option value="Indoor">Indoor</option><option value="Outdoor">Outdoor</option><option value="Both">Both</option></select></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Primary Equipment</span><input value={productionEditorDraft.primaryEquipment} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, primaryEquipment: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Secondary Equipment</span><input value={productionEditorDraft.secondaryEquipment} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, secondaryEquipment: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Equipment Quantity</span><input type="number" min="0" step="1" value={productionEditorDraft.equipmentQuantity} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, equipmentQuantity: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Equipment Hours</span><input type="number" min="0" step="0.01" value={productionEditorDraft.equipmentHours} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, equipmentHours: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1 md:col-span-3"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Notes</span><textarea value={productionEditorDraft.notes} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, notes: event.target.value } : current)} rows={4} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-                        <label className="space-y-1"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Review Status</span><select value={productionEditorDraft.productionReviewStatus} onChange={(event) => setProductionEditorDraft((current) => current ? { ...current, productionReviewStatus: event.target.value } : current)} className="w-full rounded-lg border border-slate-300 px-3 py-2"><option value="needs_review">Needs Review</option><option value="approved">Approved</option><option value="inactive">Inactive</option></select></label>
-                      </div>
-
-                      {productionEditorMessage ? <p className="text-sm text-slate-700">{productionEditorMessage}</p> : null}
-
-                    </div> : null}
-
-                    <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
-                        <button type="button" data-testid="production-save-keep-open" disabled={productionEditorBusy} onClick={() => void saveProductionEditorDraft()} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400">Save &amp; Keep Open</button>
-                        <button type="button" data-testid="production-save-close" disabled={productionEditorBusy} onClick={() => void saveProductionEditorDraft({ closeAfterSave: true })} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-500">Save &amp; Close</button>
-                      <button type="button" disabled={productionEditorBusy} onClick={requestCloseProductionEditor} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-60">Cancel</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </> : null}
+            <PricingLibraryProductionDrawer
+              key={productionDrawerItem?.id || "production-drawer-none"}
+              item={productionDrawerItem}
+              onClose={() => setProductionDrawerItem(null)}
+              productionTemplates={productionTemplates}
+              productionAssignments={productionAssignments}
+              productionProfiles={productionProfiles}
+              productionTemplateEquipment={productionTemplateEquipment}
+              productionProvenanceLookup={productionProvenanceLookup}
+              refreshProductionMetadata={refreshProductionMetadata}
+            />
           </div>
         </div>
       </div> : null}
@@ -3001,6 +2251,7 @@ export default function PricingLibraryPage() {
       <PricingLibraryImportModal
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
+        onImportComplete={refreshSearchAndProduction}
       />
     </main>
   );
